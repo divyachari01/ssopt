@@ -8,6 +8,7 @@ appears in ssout. A hard timeout guards against hangs on pathological λ.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -121,7 +122,33 @@ def run_structx(deck_text: str, workdir: str, binary: str, *,
     res.ok = len(res.levels) > 1
     if not res.ok:
         res.note = "no level table"
+        return res
+    bad = radial_failure(text)
+    if bad:
+        res.ok = False
+        res.note = bad
     return res
+
+
+_GIVES_UP = re.compile(r"SR\.RADWAV GIVES UP WITH \(E,DE,RJ\)=\s*(\S+)\s+(\S+)\s+\S+"
+                       r"\s*\n\s*\d+ ITERATIONS TRIED FOR \(N,L\)=\s*(\d+)\s+(\d+)")
+
+
+def radial_failure(text: str, rel_tol: float = 1e-3) -> str:
+    """'' if every radial function converged, else a short reason.
+    SUPERSTRUCTURE still prints levels when RADWAV gives up on an orbital, but
+    that orbital (and every level using it) is unreliable. A last correction
+    DE below rel_tol of the eigenvalue is harmless and is accepted."""
+    if "RANGE TOO SHORT" in text:
+        return "radial solver: range too short"
+    for m in _GIVES_UP.finditer(text):
+        try:
+            E, dE = float(m.group(1)), float(m.group(2))
+        except ValueError:
+            return "radial solver did not converge"
+        if abs(dE) > rel_tol * max(abs(E), 1e-6):
+            return f"radial solver did not converge for n,l = {m.group(3)},{m.group(4)}"
+    return ""
 
 
 def run_batch(decks: list[str], root: str, binary: str, *, n_workers: int | None = None,

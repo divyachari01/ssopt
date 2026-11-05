@@ -153,7 +153,9 @@ def cmd_tune(args):
         log(f"history was tuned with objective={hist.objective}, now {args.objective}: starting fresh")
         hist = None
     if args.init_lambdas:
-        x0 = [float(x) for x in args.init_lambdas.split(",")]
+        # clip into the box: a seed from the per-l stage can lie outside a
+        # fixed (1, 1) or narrower per-orbital bound, which broke --freeze-core
+        x0 = [min(max(float(x), lo), hi) for x, (lo, hi) in zip(args.init_lambdas.split(","), bounds)]
         hist = hist or History(names, bounds, mode, objective=args.objective)
         hist.samples += ev.evaluate([x0], "init")
     hist = optimize(ev, bounds, names, n_init=args.n_init, n_rounds=args.rounds, batch=args.batch,
@@ -222,6 +224,8 @@ def cmd_full(args):
     r = run_structx(deck, os.path.join(iondir, "full"), os.path.abspath(args.binary),
                     stop_after_levels=False, timeout=args.timeout * 10, keep_fort7=True)
     log(f"  done in {r.elapsed:.0f}s, {len(r.levels)} levels")
+    if r.note:
+        log(f"  WARNING: {r.note}; results that use this orbital are unreliable")
     shutil.copy(r.ssout, os.path.join(iondir, "ssout.full"))
     from .export import relabel_from_nist
     relabel_from_nist(r.levels, ion, iondir, r.configs, args.data, args.match_key)   # same labels as the relabelled ssout.full

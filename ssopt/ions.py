@@ -130,6 +130,7 @@ def parse_config_str(s: str) -> dict:
     not an orbital."""
     import re
     s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r"<[^>]*>", "", s)          # jj/JK labels: '4f.(2F*<5/2>).6s<1/2>'
     cfg = {}
     for tok in re.split(r"[\s.]+", s):
         if not tok:

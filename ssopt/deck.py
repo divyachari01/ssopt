@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 
-from .ions import EISSNER_ORDER, LABEL_OF, ORBITAL_OF_LABEL, config_key, L_LETTER
+from .ions import EISSNER_LABELS, EISSNER_ORDER, LABEL_OF, ORBITAL_OF_LABEL, config_key, L_LETTER
 
 PAIRS_PER_CARD = 11
 LAM_PER_LINE = 9
@@ -36,6 +36,52 @@ def orbitals_used(configs: list[dict]) -> list[tuple[int, int]]:
     """Orbitals occupied in any configuration, Eissner order."""
     used = {o for c in configs for o, occ in c.items() if occ > 0}
     return [o for o in EISSNER_ORDER if o in used]
+
+
+MAXGR = 15   # SUPERSTRUCTURE's orbital slots; by default slot K holds EISSNER_ORDER[K-1]
+
+
+def slot_layout(configs: list[dict], closed_core: bool = False) -> tuple[list, int]:
+    """Which orbital sits in which of SUPERSTRUCTURE's 15 slots, and how many
+    leading slots are closed.
+
+    By default slot K holds EISSNER_ORDER[K-1] (1s ... 5g), and that layout is
+    kept whenever it works, so decks for light ions are unchanged. Two cases need
+    another layout, which SUPERSTRUCTURE allows by redefining a slot's (n, l) on
+    the card after the configurations (SR.ALGEB1):
+      * an orbital beyond slot 15 (6s, 6p for heavy ions);
+      * a closed core that is not the first slots in Eissner order (the Xe core
+        of La: 4f, slot 10, is open, but 5s and 5p after it are full).
+    The layout is then: the closed core first, then the other orbitals, each
+    group in Eissner order, so within every l the orbitals still go up in n.
+    Returns (orbital of slot 1, 2, ..., up to the last used slot; n_closed)."""
+    used = orbitals_used(configs)
+    full = [o for o in used if all(c.get(o, 0) == 2 * (2 * o[1] + 1) for c in configs)] if closed_core else []
+    lead = 0
+    for o in EISSNER_ORDER[:MAXGR]:
+        if o in full:
+            lead += 1
+        else:
+            break
+    if all(EISSNER_ORDER.index(o) < MAXGR for o in used) and lead == len(full):
+        last = max(EISSNER_ORDER.index(o) for o in used)
+        return list(EISSNER_ORDER[:last + 1]), lead
+    order = full + [o for o in used if o not in full]
+    if len(order) > MAXGR:
+        raise ValueError(f"{len(order)} orbitals in the deck; SUPERSTRUCTURE has {MAXGR} slots")
+    return order, len(full)
+
+
+def _slot_cards(order: list) -> dict:
+    """slot index (0-based) -> (n, l) to write on the terminator card: every slot
+    whose orbital differs from its default, plus any later default slot that
+    would repeat an orbital already placed (SUPERSTRUCTURE stops on duplicates)."""
+    out = {k: o for k, o in enumerate(order) if EISSNER_ORDER[k] != o}
+    spare = (o for o in EISSNER_ORDER[MAXGR:] if o not in order)
+    for k in range(len(order), MAXGR):
+        if EISSNER_ORDER[k] in order:
+            out[k] = next(spare)
+    return out
 
 
 def n_lambda(configs: list[dict], mode: str) -> int:
@@ -54,8 +100,9 @@ def lambda_names(configs: list[dict], mode: str) -> list[str]:
     return [L_LETTER[l] for l in range(max(l for (n, l) in orbs) + 1)]
 
 
-def pack(configs: list[dict], orbs: list | None = None) -> list[tuple[int, str]]:
+def pack(configs: list[dict], orbs: list | None = None, labels: dict | None = None) -> list[tuple[int, str]]:
     orbs = orbs or orbitals_used(configs)
+    labels = labels or {}
     pairs = []
     for c in configs:
         first = True
@@ -63,7 +110,7 @@ def pack(configs: list[dict], orbs: list | None = None) -> list[tuple[int, str]]
             occ = c.get(o, 0)
             if occ == 0:
                 continue
-            pairs.append((occ if first else occ + 50, LABEL_OF[o]))
+            pairs.append((occ if first else occ + 50, labels.get(o, LABEL_OF.get(o))))
             first = False
     return pairs
 
@@ -98,22 +145,25 @@ def write_ssin(configs: list[dict], nzion: int, lambdas: list[float],
     # closed_core: the leading orbitals (Eissner order) that are full in every
     # configuration are declared closed on the first card (cols 5-8 = first and
     # last of them) and left out of each configuration.
-    ncore = 0
-    if closed_core:
-        for (n, l) in orbs:
-            if all(c.get((n, l), 0) == 2 * (2 * l + 1) for c in configs):
-                ncore += 1
-            else:
-                break
+    # SUPERSTRUCTURE closes slots 1..ncore; slot_layout puts the closed core there.
+    order, ncore = slot_layout(configs, closed_core)
     if ncore:
         mode_control = (mode_control[0], mode_control[1], 1, ncore)
+    labels = {o: EISSNER_LABELS[k] for k, o in enumerate(order)}
+    if mode == "orbital":                 # SUPERSTRUCTURE reads one λ per used slot, in slot order
+        lam_of = dict(zip(orbs, lambdas))
+        lam_out = [lam_of[o] for o in order if o in lam_of]
     lines = []
     for c in configs:
-        cp = pack([c], orbs[ncore:])
+        cp = pack([c], [o for o in order[ncore:] if o in orbs], labels)
         for i in range(0, len(cp), PAIRS_PER_CARD):
             hdr = "".join(f"{v:2d}" for v in mode_control) if not lines else " " * 8
             lines.append(hdr + " " + "".join(f"{occ:2d}{ch}" for occ, ch in cp[i:i + PAIRS_PER_CARD]))
-    lines.append(" 0" + " " * 11 + "0" + " " * 55 + "-1" + f"{label:<9}")
+    term = list(" 0" + " " * 11 + "0" + " " * 55 + "-1" + f"{label:<9}")
+    for k, (n, l) in _slot_cards(order).items():   # slot K = k+1 is pair K+2 of this card
+        c0 = 9 + 3 * (k + 2)
+        term[c0:c0 + 3] = list(f"{n:2d}{L_LETTER[l].upper()}")
+    lines.append("".join(term))
     ctrl = [nzion, 0, mscal, 0, 0, mprin0, 0, mpnch, 0, 0, mq, 0, 0, 0]
     lines.append("".join(f"{v:5d}" for v in ctrl) + "0Y")
     for i in range(0, len(lam_out), LAM_PER_LINE):

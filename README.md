@@ -322,6 +322,17 @@ with full runs, finished in about 15 minutes.
 The tuned λ should be read as fitting parameters rather than physical
 quantities, since the error barely changes along most directions in λ.
 
+Heavier ions work too. SUPERSTRUCTURE has 15 orbital slots (1s to 5g by
+default) and lets the input redefine which orbital each slot holds, so orbitals
+such as 6s and 6p get a slot, and with `--closed-core` the whole noble-gas core
+is closed (for La, the Xe core, although the open 4f comes before 5s and 5p in
+the default order). Decks for lighter ions are written exactly as before. A run in which SUPERSTRUCTURE's radial solver
+does not converge for an orbital is counted as failed, so the tuning never picks
+it. For lanthanides with an open 4f shell and a nearly empty 4f orbital (La II)
+this rules out most λ, and the Thomas-Fermi potential cannot describe that 4f
+well; configurations without 4f (La II 5d², 5d6s, 6s², 5d6p, 6s6p, 6p²) tune
+normally.
+
 More detail on the method, the label rule, the lifetime comparison with
 experiment and SUPERSTRUCTURE input conventions is in
 [`docs/details.md`](docs/details.md).

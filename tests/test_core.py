@@ -260,3 +260,60 @@ def test_core_hole_levels_are_not_fit_targets():
     assert M.valence_key(parse_config_str("2p6.3s2"), ion.core) in keys      # core written out in full
     assert M.valence_key(parse_config_str("3s.4s"), ion.core) in keys
     assert M.valence_key(parse_config_str("2p5.(2P*<3/2>).3s2.4s"), ion.core) not in keys
+
+
+def test_jj_config_labels():
+    from ssopt.ions import parse_config_str
+    assert parse_config_str("4f.(2F*<5/2>).6s<1/2>") == {(4, 3): 1, (6, 0): 1}
+    assert parse_config_str("3s2.3p.(2P*<3/2>).4f") == {(3, 0): 2, (3, 1): 1, (4, 3): 1}
+
+
+def _la_core():
+    return {(1, 0): 2, (2, 0): 2, (2, 1): 6, (3, 0): 2, (3, 1): 6, (3, 2): 10, (4, 0): 2, (4, 1): 6,
+            (4, 2): 10, (5, 0): 2, (5, 1): 6}
+
+
+def test_closed_xe_core():
+    # La II: the whole Xe core is closed even though 4f (slot 10) is open, by
+    # putting 5s and 5p in slots 10 and 11 and moving 4f, 5d, 6s, 6p after them
+    from ssopt.deck import slot_layout, write_ssin
+    a = _la_core(); a[(5, 2)] = 2
+    b = _la_core(); b[(4, 3)] = 1; b[(5, 2)] = 1
+    c = _la_core(); c[(6, 0)] = 1; c[(6, 1)] = 1
+    order, ncore = slot_layout([a, b, c], closed_core=True)
+    assert ncore == 11 and order[9:] == [(5, 0), (5, 1), (4, 3), (5, 2), (6, 0), (6, 1)]
+    lines = write_ssin([a, b, c], 57, list(range(1, 16)), mode="orbital", closed_core=True).split("\n")
+    assert lines[0][:8] == "-2-1 111"
+    term = next(l for l in lines if "Xfe21kshl" in l)
+    assert term[42:60] == " 5S 5P 4F    6S 6P"     # 5d is already slot 13
+    lam = " ".join(lines[lines.index(term) + 2:lines.index(term) + 4]).split()
+    assert [float(x) for x in lam][9:] == [11, 12, 10, 13, 14, 15]   # λ follow the slots
+
+
+def test_slots_beyond_15_without_closed_core():
+    from ssopt.deck import slot_layout
+    a = _la_core(); a[(6, 0)] = 2
+    b = _la_core(); b[(6, 0)] = 1; b[(6, 1)] = 1
+    c = _la_core(); c[(4, 3)] = 1; c[(5, 2)] = 1
+    order, ncore = slot_layout([a, b, c])
+    assert ncore == 0 and order[13:] == [(6, 0), (6, 1)]
+
+
+def test_light_ion_layout_unchanged():
+    from ssopt.deck import slot_layout
+    from ssopt.ions import EISSNER_ORDER
+    core = {(1, 0): 2, (2, 0): 2, (2, 1): 6}
+    a = dict(core); a[(3, 0)] = 2; a[(3, 1)] = 2
+    b = dict(core); b[(3, 0)] = 1; b[(3, 1)] = 2; b[(3, 2)] = 1
+    assert slot_layout([a, b], closed_core=True) == (EISSNER_ORDER[:6], 3)
+
+
+def test_radial_failure():
+    from ssopt.runner import radial_failure
+    ok = (" SR.RADWAV GIVES UP WITH (E,DE,RJ)=    -0.3816933     0.0000478     5.2404656\n"
+          "     16 ITERATIONS TRIED FOR (N,L)= 3 0. CHECK WHETHER PRECISION GOOD ENOUGH!")
+    bad = (" SR.RADWAV GIVES UP WITH (E,DE,RJ)=   -10.3438499    -0.5748994     2.3812251\n"
+           "     16 ITERATIONS TRIED FOR (N,L)= 4 3. CHECK WHETHER PRECISION GOOD ENOUGH!")
+    assert radial_failure(ok) == ""
+    assert "4,3" in radial_failure(bad)
+    assert radial_failure(" RADWAV: RANGE TOO SHORT FOR  N-L = 4 - 3  NODES")
