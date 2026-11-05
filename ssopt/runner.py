@@ -33,6 +33,7 @@ class RunResult:
     configs: dict = field(default_factory=dict)
     scale_factors: list = field(default_factory=list)
     note: str = ""
+    radial_bad: list = field(default_factory=list)
 
 
 def _prepare(workdir: str, binary: str, deck_text: str) -> tuple[str, str]:
@@ -123,10 +124,9 @@ def run_structx(deck_text: str, workdir: str, binary: str, *,
     if not res.ok:
         res.note = "no level table"
         return res
-    bad = radial_failure(text)
-    if bad:
-        res.ok = False
-        res.note = bad
+    res.radial_bad = radial_failures(text)
+    if res.radial_bad:
+        res.note = "radial solver did not converge for " + ", ".join(f"{n}{'spdfghik'[l]}" for n, l in res.radial_bad)
     return res
 
 
@@ -134,21 +134,24 @@ _GIVES_UP = re.compile(r"SR\.RADWAV GIVES UP WITH \(E,DE,RJ\)=\s*(\S+)\s+(\S+)\s
                        r"\s*\n\s*\d+ ITERATIONS TRIED FOR \(N,L\)=\s*(\d+)\s+(\d+)")
 
 
-def radial_failure(text: str, rel_tol: float = 1e-3) -> str:
-    """'' if every radial function converged, else a short reason.
-    SUPERSTRUCTURE still prints levels when RADWAV gives up on an orbital, but
-    that orbital (and every level using it) is unreliable. A last correction
-    DE below rel_tol of the eigenvalue is harmless and is accepted."""
+def radial_failures(text: str, rel_tol: float = 1e-3) -> list:
+    """Orbitals (n, l) whose radial function did not converge. SUPERSTRUCTURE
+    still prints levels when RADWAV gives up on an orbital, but that orbital is
+    unreliable. A last correction DE below rel_tol of the eigenvalue is harmless
+    and is not reported; 'range too short' is reported as (0, 0)."""
+    out = []
     if "RANGE TOO SHORT" in text:
-        return "radial solver: range too short"
+        out.append((0, 0))
     for m in _GIVES_UP.finditer(text):
         try:
             E, dE = float(m.group(1)), float(m.group(2))
         except ValueError:
-            return "radial solver did not converge"
+            E, dE = 1.0, 1.0
         if abs(dE) > rel_tol * max(abs(E), 1e-6):
-            return f"radial solver did not converge for n,l = {m.group(3)},{m.group(4)}"
-    return ""
+            nl = (int(m.group(3)), int(m.group(4)))
+            if nl not in out:
+                out.append(nl)
+    return out
 
 
 def run_batch(decks: list[str], root: str, binary: str, *, n_workers: int | None = None,

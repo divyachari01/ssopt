@@ -244,6 +244,12 @@ class Evaluator:
         self.log = log
         self.counter = 0
         self._cf_lookup = cf_lookup
+        # orbitals of the configurations that have NIST levels: if one of these
+        # has no converged radial function, the run is useless. An unconverged
+        # orbital that only appears in correlation configurations is tolerated.
+        keys = {M.valence_key(nist_levels[k].cfg, ion.core) for k in targets}
+        self.key_orbitals = {o for c in configs if M.valence_key(c, ion.core) in keys
+                             for o, n in c.items() if n > 0}
 
     def _run(self, decks, names):
         kw = dict(n_workers=self.n_workers, stop_after_levels=True, timeout=self.timeout)
@@ -301,7 +307,8 @@ class Evaluator:
         results = self._run(decks, names)
         out = []
         for lam, r in zip(lams, results):
-            if not r.ok:
+            bad = set(getattr(r, "radial_bad", [])) & (self.key_orbitals | {(0, 0)})
+            if not r.ok or bad:
                 out.append(Sample(list(lam), {}, np.inf, 0, r.elapsed, False, tag))
                 continue
             # tuning pairs by J and energy (a smooth objective); the reports pair by term first

@@ -326,9 +326,12 @@ Heavier ions work too. SUPERSTRUCTURE has 15 orbital slots (1s to 5g by
 default) and lets the input redefine which orbital each slot holds, so orbitals
 such as 6s and 6p get a slot, and with `--closed-core` the whole noble-gas core
 is closed (for La, the Xe core, although the open 4f comes before 5s and 5p in
-the default order). Decks for lighter ions are written exactly as before. A run in which SUPERSTRUCTURE's radial solver
-does not converge for an orbital is counted as failed, so the tuning never picks
-it. For lanthanides with an open 4f shell and a nearly empty 4f orbital (La II)
+the default order). Decks for lighter ions are written exactly as before. When a deck needs more than 15 orbitals, the configurations
+using the orbitals that appear highest in the NIST levels are left out (the log
+lists them). A run in which SUPERSTRUCTURE's radial solver does not converge for
+an orbital of a configuration with NIST levels is counted as failed, so the
+tuning never picks it; if the orbital is only in correlation configurations, the
+full run warns about it instead. For lanthanides with an open 4f shell and a nearly empty 4f orbital (La II)
 this rules out most λ, and the Thomas-Fermi potential cannot describe that 4f
 well; configurations without 4f (La II 5d², 5d6s, 6s², 5d6p, 6s6p, 6p²) tune
 normally.

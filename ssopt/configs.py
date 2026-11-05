@@ -182,3 +182,29 @@ def prune_groups(plan: DeckPlan, ion: Ion) -> dict[str, list[int]]:
         name = "+".join(f"{n}{'spdfghi'[l]}{'^%d' % k if k > 1 else ''}" for (n, l), k in sorted(gained))
         groups.setdefault(name, []).append(i)
     return groups
+
+
+def fit_to_slots(plan: "DeckPlan", nist_levels, ion: Ion, maxgr: int = 15) -> tuple["DeckPlan", list]:
+    """SUPERSTRUCTURE has 15 orbital slots. When the deck needs more (heavy ions
+    with n up to 6 or 7), keep the core orbitals and then the orbitals that
+    appear in the lowest NIST levels, and drop every configuration that uses
+    another one. Does nothing when the deck fits, as for all ions up to n = 5.
+    Returns the plan and the dropped configurations."""
+    from .deck import orbitals_used
+    from .ions import EISSNER_ORDER
+    used = orbitals_used(plan.configs)
+    if len(used) <= maxgr:
+        return plan, []
+    first = {}
+    for d in nist_levels:
+        for o, n in (d.cfg or {}).items():
+            if n > 0:
+                first[o] = min(first.get(o, float("inf")), d.E)
+    rank = sorted(used, key=lambda o: (0 if o in ion.core else 1, first.get(o, float("inf")),
+                                       EISSNER_ORDER.index(o)))
+    keep = set(rank[:maxgr])
+    kept = [(c, t) for c, t in zip(plan.configs, plan.tags) if all(o in keep for o, n in c.items() if n > 0)]
+    dropped = [c for c in plan.configs if not all(o in keep for o, n in c.items() if n > 0)]
+    plan.configs = [c for c, _ in kept]
+    plan.tags = [t for _, t in kept]
+    return plan, dropped

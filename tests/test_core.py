@@ -308,12 +308,12 @@ def test_light_ion_layout_unchanged():
     assert slot_layout([a, b], closed_core=True) == (EISSNER_ORDER[:6], 3)
 
 
-def test_radial_failure():
-    from ssopt.runner import radial_failure
+def test_radial_failures():
+    from ssopt.runner import radial_failures
     ok = (" SR.RADWAV GIVES UP WITH (E,DE,RJ)=    -0.3816933     0.0000478     5.2404656\n"
           "     16 ITERATIONS TRIED FOR (N,L)= 3 0. CHECK WHETHER PRECISION GOOD ENOUGH!")
     bad = (" SR.RADWAV GIVES UP WITH (E,DE,RJ)=   -10.3438499    -0.5748994     2.3812251\n"
            "     16 ITERATIONS TRIED FOR (N,L)= 4 3. CHECK WHETHER PRECISION GOOD ENOUGH!")
-    assert radial_failure(ok) == ""
-    assert "4,3" in radial_failure(bad)
-    assert radial_failure(" RADWAV: RANGE TOO SHORT FOR  N-L = 4 - 3  NODES")
+    assert radial_failures(ok) == []
+    assert radial_failures(bad) == [(4, 3)]
+    assert radial_failures(" RADWAV: RANGE TOO SHORT FOR  N-L = 4 - 3  NODES") == [(0, 0)]

@@ -23,7 +23,7 @@ import numpy as np
 
 from . import match as M
 from . import nist, norad
-from .configs import build_deck, prune_groups
+from .configs import build_deck, fit_to_slots, prune_groups
 from .deck import e1_only, lambda_names, limit_transitions, n_lambda, orbitals_used, set_restart, write_ssin
 from .ions import build_ion, config_str
 from .runner import run_structx, run_batch
@@ -86,6 +86,10 @@ def _setup(args):
         drop = set(int(i) for i in args.drop.split(","))
         plan.configs = [c for i, c in enumerate(plan.configs) if i not in drop]
         plan.tags = [t for i, t in enumerate(plan.tags) if i not in drop]
+    plan, dropped = fit_to_slots(plan, nl, ion)
+    if dropped:
+        log(f"SUPERSTRUCTURE has 15 orbital slots: left out {len(dropped)} configuration(s) using "
+            f"orbitals beyond them: " + "; ".join(config_str({o: n for o, n in c.items() if ion.core.get(o) != n}) for c in dropped))
     with open(os.path.join(iondir, "deck.json"), "w") as f:
         json.dump({"ion": ion.spectroscopic, "n_max": args.n_max, "l_max": args.l_max,
                    "configs": [[[list(o), n] for o, n in c.items()] for c in plan.configs],
