@@ -73,7 +73,7 @@ def _provenance(args, ion):
             f"numpy {np.__version__}; command: {shlex.join(['ssopt'] + sys.argv[1:])}")
 
 
-_STORAGE = re.compile(r"STORAGE EXCEEDED|TOO MANY LEVELS|REQUIRES STORAGE|REQUIRED FOR|INCREASE +\*|AUGMENT +\*")
+_STORAGE = re.compile(r"STORAGE EXCEEDED|TOO MANY|TOO SMALL|REQUIRED|REQUIRES STORAGE|INCREASE +\*|AUGMENT +\*|FAILURE EXPECTED")
 
 
 def _fit_storage(plan, nl, ion, args, iondir, log):
