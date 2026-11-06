@@ -95,7 +95,7 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
             dropped = [x for i, x in enumerate(plan.configs) if i in drop]
             plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
             plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
-            return plan, dropped
+            return plan, dropped, c.get("message", "")
     lowest = {}
     for d in nl:
         if d.cfg:
@@ -104,26 +104,29 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     corr = [i for i, t in enumerate(plan.tags) if t != "spec"][::-1]
     spec = sorted((i for i, t in enumerate(plan.tags) if t == "spec" and i > 0),
                   key=lambda i: -lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf")))
-    order, drop = corr + spec, []
+    order, drop, msg = corr + spec, [], ""
     while True:
         cfgs = [x for i, x in enumerate(plan.configs) if i not in drop]
         deck = write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0, closed_core=args.closed_core)
         r = run_structx(deck, os.path.join(iondir, "storage_check"), os.path.abspath(args.binary),
                         stop_after_levels=True, timeout=args.timeout)
         text = open(r.ssout, errors="replace").read() if os.path.exists(r.ssout) else ""
-        if r.ok or not _STORAGE.search(text):
+        hit = _STORAGE.search(text)
+        if r.ok or not hit:
             break
+        if not drop:                  # the message for the full deck, i.e. the limit that was hit
+            msg = " ".join(text[text.rfind("\n", 0, hit.start()) + 1:text.find("\n", hit.end())].split())
         if len(drop) == len(order):
             raise SystemExit("SUPERSTRUCTURE's storage cannot hold even the ground configuration of "
                              f"{ion.spectroscopic}: the open shell has too many states for this structx build")
         drop.append(order[len(drop)])
     shutil.rmtree(os.path.join(iondir, "storage_check"), ignore_errors=True)
     with open(cache, "w") as f:
-        json.dump({"key": k0, "dropped": sorted(drop)}, f)
+        json.dump({"key": k0, "dropped": sorted(drop), "message": msg}, f)
     dropped = [x for i, x in enumerate(plan.configs) if i in drop]
     plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
     plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
-    return plan, dropped
+    return plan, dropped, msg
 
 
 def _setup(args):
@@ -146,10 +149,10 @@ def _setup(args):
         log(f"SUPERSTRUCTURE has 15 orbital slots: left out {len(dropped)} configuration(s) using "
             f"orbitals beyond them: " + "; ".join(short(c) for c in dropped))
     if getattr(args, "cmd", "") in ("tune", "full", "uncert", "prune"):
-        plan, dropped = _fit_storage(plan, nl, ion, args, iondir, log)
+        plan, dropped, msg = _fit_storage(plan, nl, ion, args, iondir, log)
         if dropped:
-            log(f"SUPERSTRUCTURE ran out of storage for the full deck: left out {len(dropped)} "
-                f"configuration(s): " + "; ".join(short(c) for c in dropped))
+            log(f"SUPERSTRUCTURE ran out of storage for the full deck ({msg or 'see a storage_check ssout'}): "
+                f"left out {len(dropped)} configuration(s): " + "; ".join(short(c) for c in dropped))
     with open(os.path.join(iondir, "deck.json"), "w") as f:
         json.dump({"ion": ion.spectroscopic, "n_max": args.n_max, "l_max": args.l_max,
                    "configs": [[[list(o), n] for o, n in c.items()] for c in plan.configs],
