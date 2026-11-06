@@ -377,6 +377,10 @@ def optimize(evaluator: Evaluator, bounds, lambda_names_, *, n_init: int = 32,
         hist.samples += evaluator.evaluate(X0.tolist(), "design")
         save()
     best = hist.best()
+    if best is None:
+        raise SystemExit("every run of the starting design failed (no level table, or the radial "
+                         "solver did not converge for an orbital of a NIST configuration): see the "
+                         "ssout of one run, e.g. with --keep-runs")
     log(f"best so far RMS={best.rms:.5f} λ={np.round(best.lam, 4).tolist()} ({best.n_matched} matched)")
 
     rho = trust_radius

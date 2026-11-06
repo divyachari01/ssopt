@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import shutil
 import sys
@@ -24,7 +25,7 @@ import numpy as np
 from . import match as M
 from . import nist, norad
 from .configs import build_deck, fit_to_slots, prune_groups
-from .deck import e1_only, lambda_names, limit_transitions, n_lambda, orbitals_used, set_restart, write_ssin
+from .deck import algebra_key, e1_only, lambda_names, limit_transitions, n_lambda, orbitals_used, set_restart, write_ssin
 from .ions import build_ion, config_str
 from .runner import run_structx, run_batch
 from .surrogate import Evaluator, History, default_bounds, optimize
@@ -72,6 +73,59 @@ def _provenance(args, ion):
             f"numpy {np.__version__}; command: {shlex.join(['ssopt'] + sys.argv[1:])}")
 
 
+_STORAGE = re.compile(r"STORAGE EXCEEDED|TOO MANY LEVELS|REQUIRES STORAGE|REQUIRED FOR|INCREASE +\*|AUGMENT +\*")
+
+
+def _fit_storage(plan, nl, ion, args, iondir, log):
+    """Leave out configurations until SUPERSTRUCTURE's fixed storage holds the deck
+    (open 4f shells easily exceed it). One structx run per try, at λ = 1, stopped
+    after the levels; the answer is cached, since it depends only on the deck.
+    Correlation configurations go first (last listed first), then the NIST
+    configurations whose lowest NIST level is highest. Nothing changes for a
+    deck that fits."""
+    def key(cfgs):
+        return algebra_key(write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0,
+                                      closed_core=args.closed_core))
+    cache = os.path.join(iondir, "storage_fit.json")
+    k0 = key(plan.configs)
+    if os.path.exists(cache):
+        c = json.load(open(cache))
+        if c.get("key") == k0:
+            drop = set(c["dropped"])
+            dropped = [x for i, x in enumerate(plan.configs) if i in drop]
+            plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
+            plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
+            return plan, dropped
+    lowest = {}
+    for d in nl:
+        if d.cfg:
+            kk = M.valence_key(d.cfg, ion.core)
+            lowest[kk] = min(lowest.get(kk, float("inf")), d.E)
+    corr = [i for i, t in enumerate(plan.tags) if t != "spec"][::-1]
+    spec = sorted((i for i, t in enumerate(plan.tags) if t == "spec" and i > 0),
+                  key=lambda i: -lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf")))
+    order, drop = corr + spec, []
+    while True:
+        cfgs = [x for i, x in enumerate(plan.configs) if i not in drop]
+        deck = write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0, closed_core=args.closed_core)
+        r = run_structx(deck, os.path.join(iondir, "storage_check"), os.path.abspath(args.binary),
+                        stop_after_levels=True, timeout=args.timeout)
+        text = open(r.ssout, errors="replace").read() if os.path.exists(r.ssout) else ""
+        if r.ok or not _STORAGE.search(text):
+            break
+        if len(drop) == len(order):
+            raise SystemExit("SUPERSTRUCTURE's storage cannot hold even the ground configuration of "
+                             f"{ion.spectroscopic}: the open shell has too many states for this structx build")
+        drop.append(order[len(drop)])
+    shutil.rmtree(os.path.join(iondir, "storage_check"), ignore_errors=True)
+    with open(cache, "w") as f:
+        json.dump({"key": k0, "dropped": sorted(drop)}, f)
+    dropped = [x for i, x in enumerate(plan.configs) if i in drop]
+    plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
+    plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
+    return plan, dropped
+
+
 def _setup(args):
     ion = build_ion(args.ion)
     iondir = os.path.join(args.workdir, ion.tag)
@@ -86,10 +140,16 @@ def _setup(args):
         drop = set(int(i) for i in args.drop.split(","))
         plan.configs = [c for i, c in enumerate(plan.configs) if i not in drop]
         plan.tags = [t for i, t in enumerate(plan.tags) if i not in drop]
+    short = lambda c: config_str({o: n for o, n in c.items() if ion.core.get(o) != n})
     plan, dropped = fit_to_slots(plan, nl, ion)
     if dropped:
         log(f"SUPERSTRUCTURE has 15 orbital slots: left out {len(dropped)} configuration(s) using "
-            f"orbitals beyond them: " + "; ".join(config_str({o: n for o, n in c.items() if ion.core.get(o) != n}) for c in dropped))
+            f"orbitals beyond them: " + "; ".join(short(c) for c in dropped))
+    if getattr(args, "cmd", "") in ("tune", "full", "uncert", "prune"):
+        plan, dropped = _fit_storage(plan, nl, ion, args, iondir, log)
+        if dropped:
+            log(f"SUPERSTRUCTURE ran out of storage for the full deck: left out {len(dropped)} "
+                f"configuration(s): " + "; ".join(short(c) for c in dropped))
     with open(os.path.join(iondir, "deck.json"), "w") as f:
         json.dump({"ion": ion.spectroscopic, "n_max": args.n_max, "l_max": args.l_max,
                    "configs": [[[list(o), n] for o, n in c.items()] for c in plan.configs],
