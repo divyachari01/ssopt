@@ -257,7 +257,8 @@ def target_weights(E_nist: dict[int, float], objective: str = "abs", floor_frac:
         return {k: 1.0 for k in E_nist}
     if objective != "rel":
         raise ValueError(f"unknown objective {objective!r}")
-    floor = floor_frac * max(E_nist.values()) if E_nist else 1.0
+    top = max(E_nist.values(), default=0.0)
+    floor = floor_frac * top if top > 0 else 1.0
     return {k: 1.0 / max(e, floor) for k, e in E_nist.items()}
 
 

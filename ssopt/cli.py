@@ -206,6 +206,8 @@ def cmd_tune(args):
     targets = M.nist_targets(nl, ion, plan.configs, e_max=args.e_max)
     log(f"{ion.spectroscopic}: {len(plan)} configs, {len(targets)} NIST targets, mode={mode}, "
         f"λ={names}, bounds={bounds}")
+    if len(targets) < 2:          # energies are measured from the ground level, so one level fixes nothing
+        raise SystemExit(f"{ion.spectroscopic}: only {len(targets)} NIST level(s) in this deck, nothing to tune")
     workroot = os.path.join(args.scratch or iondir, "runs")
     ev = Evaluator(ion, plan.configs, nl, targets, None, mode=mode, binary=os.path.abspath(args.binary),
                    workroot=workroot, n_workers=args.workers, timeout=args.timeout, log=log,
