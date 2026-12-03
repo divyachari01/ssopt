@@ -76,13 +76,27 @@ def _provenance(args, ion):
 _STORAGE = re.compile(r"STORAGE EXCEEDED|TOO MANY|TOO SMALL|REQUIRED|REQUIRES STORAGE|INCREASE +\*|AUGMENT +\*|FAILURE EXPECTED")
 
 
+def _e1_linked(a, b):
+    """True when configurations a and b differ by one electron moved between two
+    orbitals whose l differ by 1, i.e. an E1 matrix element between them can be nonzero."""
+    d = {o: a.get(o, 0) - b.get(o, 0) for o in set(a) | set(b)}
+    up = [o for o, n in d.items() if n == 1]
+    down = [o for o, n in d.items() if n == -1]
+    if len(up) != 1 or len(down) != 1 or any(n not in (-1, 0, 1) for n in d.values()):
+        return False
+    return abs(up[0][1] - down[0][1]) == 1
+
+
 def _fit_storage(plan, nl, ion, args, iondir, log):
     """Leave out configurations until SUPERSTRUCTURE's fixed storage holds the deck
     (open 4f shells easily exceed it). One structx run per try, at λ = 1, stopped
     after the levels; the answer is cached, since it depends only on the deck.
     Correlation configurations go first (last listed first), then the NIST
-    configurations whose lowest NIST level is highest. Nothing changes for a
-    deck that fits."""
+    configurations whose lowest NIST level is highest. If what is left has no pair
+    of configurations linked by a one-electron Δl = ±1 jump (no E1 lines at all),
+    the left-out configurations that would give such a pair are tried back one at a
+    time, NIST ones with the lowest levels first, and each that still fits is kept.
+    Nothing changes for a deck that fits."""
     def key(cfgs):
         return algebra_key(write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0,
                                       closed_core=args.closed_core))
@@ -90,11 +104,14 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     k0 = key(plan.configs)
     if os.path.exists(cache):
         c = json.load(open(cache))
-        if c.get("key") == k0:
+        if c.get("key") == k0 and "restored" in c:
             drop = set(c["dropped"])
             dropped = [x for i, x in enumerate(plan.configs) if i in drop]
             plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
             plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
+            if c["restored"]:
+                log("kept back " + str(len(c["restored"])) + " left-out configuration(s) so the deck has E1 lines: "
+                    + "; ".join(c["restored"]))
             return plan, dropped, c.get("message", "")
     lowest = {}
     for d in nl:
@@ -105,13 +122,17 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     spec = sorted((i for i, t in enumerate(plan.tags) if t == "spec" and i > 0),
                   key=lambda i: -lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf")))
     order, drop, msg = corr + spec, [], ""
-    while True:
+
+    def check(drop):
         cfgs = [x for i, x in enumerate(plan.configs) if i not in drop]
         deck = write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0, closed_core=args.closed_core)
         r = run_structx(deck, os.path.join(iondir, "storage_check"), os.path.abspath(args.binary),
                         stop_after_levels=True, timeout=args.timeout)
         text = open(r.ssout, errors="replace").read() if os.path.exists(r.ssout) else ""
-        hit = _STORAGE.search(text)
+        return r, text, _STORAGE.search(text)
+
+    while True:
+        r, text, hit = check(drop)
         if r.ok or not hit:
             break
         if not drop:                  # the message for the full deck, i.e. the limit that was hit
@@ -120,9 +141,27 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
             raise SystemExit("SUPERSTRUCTURE's storage cannot hold even the ground configuration of "
                              f"{ion.spectroscopic}: the open shell has too many states for this structx build")
         drop.append(order[len(drop)])
+    restored = []
+    kept = [i for i in range(len(plan.configs)) if i not in drop]
+    if drop and not any(_e1_linked(plan.configs[i], plan.configs[j]) for i in kept for j in kept if i < j):
+        spec_kept = [j for j in kept if plan.tags[j] == "spec"]
+        cands = [i for i in drop if any(_e1_linked(plan.configs[i], plan.configs[j]) for j in spec_kept)]
+        cands.sort(key=lambda i: (plan.tags[i] != "spec",
+                                  lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf"))))
+        short = lambda c: config_str({o: n for o, n in c.items() if ion.core.get(o) != n})
+        for i in cands:
+            trial = [j for j in drop if j != i]
+            r, _, _ = check(trial)
+            if r.ok:
+                drop = trial
+                restored.append(short(plan.configs[i]))
+        if restored:
+            log(f"kept back {len(restored)} left-out configuration(s) so the deck has E1 lines: " + "; ".join(restored))
+        else:
+            log("no configuration giving E1 lines fits in SUPERSTRUCTURE's storage with the rest of the deck")
     shutil.rmtree(os.path.join(iondir, "storage_check"), ignore_errors=True)
     with open(cache, "w") as f:
-        json.dump({"key": k0, "dropped": sorted(drop), "message": msg}, f)
+        json.dump({"key": k0, "dropped": sorted(drop), "message": msg, "restored": restored}, f)
     dropped = [x for i, x in enumerate(plan.configs) if i in drop]
     plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
     plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
