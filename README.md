@@ -336,6 +336,23 @@ this rules out most λ, and the Thomas-Fermi potential cannot describe that 4f
 well; configurations without 4f (La II 5d², 5d6s, 6s², 5d6p, 6s6p, 6p²) tune
 normally.
 
+SUPERSTRUCTURE's arrays have fixed sizes, and decks with an open 4f shell and a
+second open shell can be too large for them. Before tuning, `ssopt` runs the
+deck once and, if SUPERSTRUCTURE runs out of storage, leaves out
+configurations until it fits: correlation configurations first, then the NIST
+configurations whose lowest level is highest. The log names the configurations
+left out and the SUPERSTRUCTURE message that caused the cut, and the result is
+kept in `storage_fit.json` so later runs of the same deck skip the check. If
+the cut leaves no pair of configurations linked by a single electron jump with
+Δl = ±1, the deck would give no E1 lines at all, so the left-out configurations
+that would form such a pair are tried back one at a time and kept when they
+fit. An ion whose deck holds fewer than two NIST levels stops with a message
+instead of tuning. For more storage, SUPERSTRUCTURE can be recompiled with
+larger arrays (the sizes are printed at the top of every output); very large
+decks then take hours per run, which is too slow for tuning but fine for a
+single `full` run, and `--all-transitions` gives the lines between all computed
+levels rather than only those of NIST configurations.
+
 More detail on the method, the label rule, the lifetime comparison with
 experiment and SUPERSTRUCTURE input conventions is in
 [`docs/details.md`](docs/details.md).
