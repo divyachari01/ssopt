@@ -95,11 +95,12 @@ def lines_url(spectrum: str, units: int = 2) -> str:
 
 
 def parse_term(term: str):
-    """'3P*' -> (3, 1, -1);  '1D' -> (1, 2, +1);  unparsable -> (None, None, 0)."""
+    """'3P*' -> (3, 1, -1);  '1D' -> (1, 2, +1);  'a 3F' or "z' 5D*" (NIST's letter that tells
+    apart terms of the same name) -> as '3F', '5D*';  unparsable -> (None, None, 0)."""
     t = term.strip()
     odd = -1 if t.endswith("*") else 1
     t = t.rstrip("*").strip()
-    m = re.match(r"^(\d+)\[?([SPDFGHIKLMNOQ])", t.upper())
+    m = re.match(r"^(?:[A-Z]'*\s+)?(\d+)\[?([SPDFGHIKLMNOQ])", t.upper())
     if not m:
         return None, None, odd
     return int(m.group(1)), _LTERM[m.group(2)], odd
