@@ -92,10 +92,11 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     (open 4f shells easily exceed it). One structx run per try, at λ = 1, stopped
     after the levels; the answer is cached, since it depends only on the deck.
     Correlation configurations go first (last listed first), then the NIST
-    configurations whose lowest NIST level is highest. If what is left has no pair
-    of configurations linked by a one-electron Δl = ±1 jump (no E1 lines at all),
-    the left-out configurations that would give such a pair are tried back one at a
-    time, NIST ones with the lowest levels first, and each that still fits is kept.
+    configurations whose lowest NIST level is highest. If no configuration left is
+    linked to the ground configuration by a one-electron Δl = ±1 jump (so there are
+    no E1 lines from the ground level, which sets where the ion absorbs), the
+    left-out configurations linked to it are tried back one at a time, NIST ones
+    with the lowest levels first, and each that still fits is kept.
     Nothing changes for a deck that fits."""
     def key(cfgs):
         return algebra_key(write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0,
@@ -104,13 +105,13 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     k0 = key(plan.configs)
     if os.path.exists(cache):
         c = json.load(open(cache))
-        if c.get("key") == k0 and "restored" in c:
+        if c.get("key") == k0 and c.get("rule") == "ground-e1":
             drop = set(c["dropped"])
             dropped = [x for i, x in enumerate(plan.configs) if i in drop]
             plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
             plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
             if c["restored"]:
-                log("kept back " + str(len(c["restored"])) + " left-out configuration(s) so the deck has E1 lines: "
+                log("kept back " + str(len(c["restored"])) + " left-out configuration(s) so the ground configuration has E1 lines: "
                     + "; ".join(c["restored"]))
             return plan, dropped, c.get("message", "")
     lowest = {}
@@ -142,10 +143,9 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
                              f"{ion.spectroscopic}: the open shell has too many states for this structx build")
         drop.append(order[len(drop)])
     restored = []
-    kept = [i for i in range(len(plan.configs)) if i not in drop]
-    if drop and not any(_e1_linked(plan.configs[i], plan.configs[j]) for i in kept for j in kept if i < j):
-        spec_kept = [j for j in kept if plan.tags[j] == "spec"]
-        cands = [i for i in drop if any(_e1_linked(plan.configs[i], plan.configs[j]) for j in spec_kept)]
+    g = plan.configs[0]                     # the ground configuration, never left out
+    if drop and not any(_e1_linked(g, plan.configs[j]) for j in range(1, len(plan.configs)) if j not in drop):
+        cands = [i for i in drop if _e1_linked(g, plan.configs[i])]
         cands.sort(key=lambda i: (plan.tags[i] != "spec",
                                   lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf"))))
         short = lambda c: config_str({o: n for o, n in c.items() if ion.core.get(o) != n})
@@ -156,12 +156,13 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
                 drop = trial
                 restored.append(short(plan.configs[i]))
         if restored:
-            log(f"kept back {len(restored)} left-out configuration(s) so the deck has E1 lines: " + "; ".join(restored))
+            log(f"kept back {len(restored)} left-out configuration(s) so the ground configuration has E1 lines: " + "; ".join(restored))
         else:
-            log("no configuration giving E1 lines fits in SUPERSTRUCTURE's storage with the rest of the deck")
+            log("no configuration giving E1 lines from the ground configuration fits in SUPERSTRUCTURE's storage")
     shutil.rmtree(os.path.join(iondir, "storage_check"), ignore_errors=True)
     with open(cache, "w") as f:
-        json.dump({"key": k0, "dropped": sorted(drop), "message": msg, "restored": restored}, f)
+        json.dump({"key": k0, "dropped": sorted(drop), "message": msg, "restored": restored,
+                   "rule": "ground-e1"}, f)
     dropped = [x for i, x in enumerate(plan.configs) if i in drop]
     plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
     plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
