@@ -92,7 +92,8 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     (open 4f shells easily exceed it). One structx run per try, at λ = 1, stopped
     after the levels; the answer is cached, since it depends only on the deck.
     Correlation configurations go first (last listed first), then the NIST
-    configurations whose lowest NIST level is highest. If no configuration left is
+    configurations whose lowest NIST level is highest; the ground configuration (the one
+    holding the lowest NIST level) is never left out. If no configuration left is
     linked to the ground configuration by a one-electron Δl = ±1 jump (so there are
     no E1 lines from the ground level, which sets where the ion absorbs), the
     left-out configurations linked to it are tried back one at a time, NIST ones
@@ -105,7 +106,7 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     k0 = key(plan.configs)
     if os.path.exists(cache):
         c = json.load(open(cache))
-        if c.get("key") == k0 and c.get("rule") == "ground-e1":
+        if c.get("key") == k0 and c.get("rule") == "nist-ground-e1":
             drop = set(c["dropped"])
             dropped = [x for i, x in enumerate(plan.configs) if i in drop]
             plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
@@ -119,8 +120,12 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
         if d.cfg:
             kk = M.valence_key(d.cfg, ion.core)
             lowest[kk] = min(lowest.get(kk, float("inf")), d.E)
-    corr = [i for i, t in enumerate(plan.tags) if t != "spec"][::-1]
-    spec = sorted((i for i, t in enumerate(plan.tags) if t == "spec" and i > 0),
+    # the ground configuration is the one holding the lowest NIST level (configs[0] is the
+    # Aufbau one, which for many lanthanides is not the ground); it is never left out
+    keys = [M.valence_key(c, ion.core) for c in plan.configs]
+    gi = min(range(len(plan.configs)), key=lambda i: (lowest.get(keys[i], float("inf")), i))
+    corr = [i for i, t in enumerate(plan.tags) if t != "spec" and i != gi][::-1]
+    spec = sorted((i for i, t in enumerate(plan.tags) if t == "spec" and i != gi),
                   key=lambda i: -lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf")))
     order, drop, msg = corr + spec, [], ""
 
@@ -143,8 +148,8 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
                              f"{ion.spectroscopic}: the open shell has too many states for this structx build")
         drop.append(order[len(drop)])
     restored = []
-    g = plan.configs[0]                     # the ground configuration, never left out
-    if drop and not any(_e1_linked(g, plan.configs[j]) for j in range(1, len(plan.configs)) if j not in drop):
+    g = plan.configs[gi]
+    if drop and not any(_e1_linked(g, plan.configs[j]) for j in range(len(plan.configs)) if j != gi and j not in drop):
         cands = [i for i in drop if _e1_linked(g, plan.configs[i])]
         cands.sort(key=lambda i: (plan.tags[i] != "spec",
                                   lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf"))))
@@ -162,7 +167,7 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     shutil.rmtree(os.path.join(iondir, "storage_check"), ignore_errors=True)
     with open(cache, "w") as f:
         json.dump({"key": k0, "dropped": sorted(drop), "message": msg, "restored": restored,
-                   "rule": "ground-e1"}, f)
+                   "rule": "nist-ground-e1"}, f)
     dropped = [x for i, x in enumerate(plan.configs) if i in drop]
     plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
     plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
