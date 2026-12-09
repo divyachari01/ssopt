@@ -71,7 +71,7 @@ def _excitations(ref: dict, orbs: list, room: dict, max_exc: int) -> list[dict]:
 
 
 def generate_ci_configs(ion: Ion, n_max: int = 4, l_max: int = 3, max_exc: int = 2,
-                        doubles_mode: str = "complex") -> list[dict]:
+                        doubles_mode: str = "complex", ref_valence: dict | None = None) -> list[dict]:
     """Singles (+ doubles) of the valence electrons into the active set.
     doubles_mode='paired':  both promoted electrons land in ONE subshell.
     doubles_mode='complex': as 'paired', but only into subshells of the ground
@@ -79,9 +79,13 @@ def generate_ci_configs(ion: Ion, n_max: int = 4, l_max: int = 3, max_exc: int =
                             3p2 3d2, 3s2 3d2), the near-degenerate correlation.
                             Doubles into higher shells (4s2 ... 4f2) are left out.
     Inner subshells that are full in the core (3p below an open 3d, 4s 4p 4d below
-    an open 4f) take no valence electrons."""
+    an open 4f) take no valence electrons.
+    ref_valence: the valence occupations to excite from (default: the Aufbau ones);
+    build_deck passes the NIST ground configuration when it differs from Aufbau."""
+    rv = ref_valence or ion.valence
     orbs = active_orbitals(ion, n_max, l_max)
-    ref = {o: ion.valence.get(o, 0) for o in orbs}
+    orbs = [o for o in EISSNER_ORDER if o in set(orbs) | {o for o, k in rv.items() if k}]
+    ref = {o: rv.get(o, 0) for o in orbs}
     room = {o: cap(o[1]) - ion.core.get(o, 0) for o in orbs}
     n_outer = max(n for (n, l) in ion.valence)
     out, seen = [], set()
@@ -104,21 +108,39 @@ def generate_ci_configs(ion: Ion, n_max: int = 4, l_max: int = 3, max_exc: int =
     return out
 
 
+def _nist_valence(ion: Ion, d, n_max: int, l_max: int) -> dict | None:
+    """A NIST level's configuration as valence occupations, or None when it does not fit the deck."""
+    if not d.cfg:
+        return None
+    val = {o: occ for o, occ in d.cfg.items() if o not in ion.core or occ > ion.core.get(o, 0)}
+    # NIST omits the core; if it lists core shells, subtract them
+    val = {o: occ - ion.core.get(o, 0) for o, occ in val.items() if occ - ion.core.get(o, 0) > 0}
+    if sum(val.values()) != ion.n_valence:
+        return None
+    if any(n > n_max or l > l_max for (n, l) in val):
+        return None
+    return val
+
+
+def nist_ground_valence(ion: Ion, nist_levels, n_max: int = 4, l_max: int = 3) -> dict | None:
+    """Valence occupations of the configuration holding the lowest NIST level (None without NIST data).
+    For many lanthanides this is not the Aufbau configuration (Nd IV: 4f3, not 4f 6s2)."""
+    for d in sorted(nist_levels or [], key=lambda d: d.E):
+        val = _nist_valence(ion, d, n_max, l_max)
+        if val is not None:
+            return val
+    return None
+
+
 def spectroscopic_from_nist(ion: Ion, nist_levels, n_max: int = 4, l_max: int = 3,
                             e_max: float | None = None) -> list[dict]:
     """Configurations named in NIST, within the active cap, as full configs."""
     out, seen = [], set()
     for d in nist_levels:
-        if not d.cfg:
-            continue
         if e_max is not None and d.E > e_max:
             continue
-        val = {o: occ for o, occ in d.cfg.items() if o not in ion.core or occ > ion.core.get(o, 0)}
-        # NIST omits the core; if it lists core shells, subtract them
-        val = {o: occ - ion.core.get(o, 0) for o, occ in val.items() if occ - ion.core.get(o, 0) > 0}
-        if sum(val.values()) != ion.n_valence:
-            continue
-        if any(n > n_max or l > l_max for (n, l) in val):
+        val = _nist_valence(ion, d, n_max, l_max)
+        if val is None:
             continue
         full = full_config(ion, val)
         k = config_key(full)
@@ -151,10 +173,13 @@ class DeckPlan:
 def build_deck(ion: Ion, nist_levels=None, *, n_max: int = 4, l_max: int = 3,
                max_exc: int = 2, doubles_mode: str = "complex",
                e_max: float | None = None) -> DeckPlan:
-    """Spectroscopic (NIST-derived) configs first, then correlation configs."""
+    """Spectroscopic (NIST-derived) configs first, then correlation configs. The correlation
+    configurations are excitations of the ground configuration: the one holding the lowest NIST
+    level when NIST has levels, otherwise the Aufbau one."""
     spec = spectroscopic_from_nist(ion, nist_levels or [], n_max, l_max, e_max)
-    corr = generate_ci_configs(ion, n_max, l_max, max_exc, doubles_mode)
-    ref = full_config(ion, ion.valence)
+    gv = nist_ground_valence(ion, nist_levels, n_max, l_max) or ion.valence
+    corr = generate_ci_configs(ion, n_max, l_max, max_exc, doubles_mode, ref_valence=gv)
+    ref = full_config(ion, gv)
     seen = {config_key(c) for c in spec}
     ground_key = config_key(ref)
     if ground_key not in seen:

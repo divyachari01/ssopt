@@ -97,7 +97,9 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     linked to the ground configuration by a one-electron Δl = ±1 jump (so there are
     no E1 lines from the ground level, which sets where the ion absorbs), the
     left-out configurations linked to it are tried back one at a time, NIST ones
-    with the lowest levels first, and each that still fits is kept.
+    with the lowest levels first, and each that still fits is kept. If none fits,
+    the first one is kept and further configurations are left out, in the usual
+    order, until the deck fits again.
     Nothing changes for a deck that fits."""
     def key(cfgs):
         return algebra_key(write_ssin(cfgs, ion.Z, [1.0] * n_lambda(cfgs, "l"), mode="l", mpnch=0,
@@ -106,7 +108,7 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
     k0 = key(plan.configs)
     if os.path.exists(cache):
         c = json.load(open(cache))
-        if c.get("key") == k0 and c.get("rule") == "nist-ground-e1":
+        if c.get("key") == k0 and c.get("rule") == "nist-ground-e1-room":
             drop = set(c["dropped"])
             dropped = [x for i, x in enumerate(plan.configs) if i in drop]
             plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
@@ -154,20 +156,30 @@ def _fit_storage(plan, nl, ion, args, iondir, log):
         cands.sort(key=lambda i: (plan.tags[i] != "spec",
                                   lowest.get(M.valence_key(plan.configs[i], ion.core), float("inf"))))
         short = lambda c: config_str({o: n for o, n in c.items() if ion.core.get(o) != n})
+        more = 0
         for i in cands:
             trial = [j for j in drop if j != i]
             r, _, _ = check(trial)
+            if not r.ok and not restored:
+                # make room: leave out further configurations in the usual order
+                for j in [j for j in order if j not in trial and j != i]:
+                    trial.append(j)
+                    r, _, _ = check(trial)
+                    if r.ok:
+                        break
             if r.ok:
+                more += len(trial) - len(drop) + 1
                 drop = trial
                 restored.append(short(plan.configs[i]))
         if restored:
-            log(f"kept back {len(restored)} left-out configuration(s) so the ground configuration has E1 lines: " + "; ".join(restored))
+            log(f"kept back {len(restored)} left-out configuration(s) so the ground configuration has E1 lines: " + "; ".join(restored)
+                + (f" (left out {more} other configuration(s) to make room)" if more > 0 else ""))
         else:
             log("no configuration giving E1 lines from the ground configuration fits in SUPERSTRUCTURE's storage")
     shutil.rmtree(os.path.join(iondir, "storage_check"), ignore_errors=True)
     with open(cache, "w") as f:
         json.dump({"key": k0, "dropped": sorted(drop), "message": msg, "restored": restored,
-                   "rule": "nist-ground-e1"}, f)
+                   "rule": "nist-ground-e1-room"}, f)
     dropped = [x for i, x in enumerate(plan.configs) if i in drop]
     plan.configs = [x for i, x in enumerate(plan.configs) if i not in drop]
     plan.tags = [x for i, x in enumerate(plan.tags) if i not in drop]
