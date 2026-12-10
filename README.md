@@ -245,6 +245,84 @@ the core J is left blank.
 | `--max-runs 16` | uncertainties: at most this many λ sets in the ensemble |
 
 
+### Lanthanides
+
+These are the steps I used for the lanthanides (La to Lu, ions I to IV). They
+work the same way for other ions with an open 4f or 5f shell.
+
+**1. Build SUPERSTRUCTURE with larger arrays.** The default sizes are too small
+for most open-4f decks. The sizes are set in `DATA` statements in `struct.f`,
+and most appear in more than one place, so change every occurrence and keep
+each line within 72 columns. The values I used:
+
+| Array size | Value |
+|---|---|
+| `MAXCT` | 10000 |
+| `MXSOC`, `MXSOI` | 5500000, 55000 |
+| `MXADJ`, `MAXRK` | 25000000, 5130000 |
+| `MAXDC`, `MAXAD`, `MAXUC` | 1000000000, 250000, 1000000 |
+| `MAXJU`, `MAXDK` | 10000000, 1200 |
+| `MAXLV`, `MAXDF` | 30000, 6000 |
+
+I also widened the level numbers in the E1 table (`709 FORMAT`, `2I4` to `2I6`)
+so decks with more than 9999 levels do not print `****`. Arrays this large need
+more than 2 GB of static memory, so compile with
+
+```bash
+ifort -mcmodel=medium -shared-intel -o structx struct.f      # gfortran: -mcmodel=medium
+```
+
+and check that a small deck gives the same output as the default build.
+
+**2. Download the NIST data**, as for any ion:
+
+```bash
+python -m ssopt.cli fetch "Nd II"
+```
+
+**3. Tune λ.** Orbitals up to n = 6 are needed for 6s and 6p, and closing the
+Xe core keeps the deck small. Large decks need much more memory and time than
+the defaults in the Slurm script, and options given to `sbatch` override them:
+
+```bash
+sbatch --mem=240G --time=24:00:00 slurm/ion.slurm "Nd II" 4 \
+    --n-max 6 --closed-core --core-bounds 0.8,1.6 --timeout 14400
+```
+
+**4. Full run with A-values** between all computed levels (E1 only, which is
+about twice as fast):
+
+```bash
+sbatch --mem=240G --time=72:00:00 slurm/full.slurm "Nd II" orbital best j \
+    --n-max 6 --closed-core --core-bounds 0.8,1.6 --timeout 25000 \
+    --all-transitions --e1-only
+```
+
+**What to check afterwards.** The log (`work/<ion>/log.txt`) names the
+configurations left out to fit SUPERSTRUCTURE's storage, and says whether the
+ground configuration kept a configuration it has E1 lines with. If it says
+`no level table`, SUPERSTRUCTURE stopped before printing the levels, and the end
+of `work/<ion>/full/ssout` names the array to enlarge (for example
+`SR.DIAGFS: IF MAXDK= ... INCREASE MAXDK`). In `levels_orbital.txt` the `how`
+column says how each NIST level was paired with a computed level: `cfg` means
+the same configuration and LS term, `term` the same configuration but another
+term, `swap` another configuration, and `jK` a NIST level with no LS term.
+
+**Limits I ran into.**
+
+- For many lanthanides the ground configuration is not the one the Aufbau
+  order gives (Nd IV has 4f³, not 4f 6s²). `ssopt` takes the ground from the
+  lowest NIST level and builds the correlation configurations around it.
+- For several III and IV ions NIST lists only levels of the ground
+  configuration. Tuning then cannot place 4f^(n-1) 5d, which sets where the ion
+  absorbs, so those wavelengths are untuned SUPERSTRUCTURE estimates.
+- NIST labels many lanthanide levels in jj or jK coupling, while SUPERSTRUCTURE
+  gives LS labels. A line-by-line A-value comparison with NIST only means
+  something when both levels are `cfg` pairs; for the other lines a computed
+  level of a different character may have been paired, with very different
+  decays.
+- The largest decks take one to three days for a single full run.
+
 ---
 
 ## The science
@@ -343,10 +421,11 @@ configurations until it fits: correlation configurations first, then the NIST
 configurations whose lowest level is highest. The log names the configurations
 left out and the SUPERSTRUCTURE message that caused the cut, and the result is
 kept in `storage_fit.json` so later runs of the same deck skip the check. If
-the cut leaves no pair of configurations linked by a single electron jump with
-Δl = ±1, the deck would give no E1 lines at all, so the left-out configurations
-that would form such a pair are tried back one at a time and kept when they
-fit. An ion whose deck holds fewer than two NIST levels stops with a message
+no configuration left is linked to the ground configuration (the one holding
+the lowest NIST level) by a single electron jump with Δl = ±1, the ground level
+would have no E1 lines, so the left-out configurations linked to it are tried
+back one at a time and kept when they fit; if none fits, further configurations
+are left out, in the same order, until one does. An ion whose deck holds fewer than two NIST levels stops with a message
 instead of tuning. For more storage, SUPERSTRUCTURE can be recompiled with
 larger arrays (the sizes are printed at the top of every output); very large
 decks then take hours per run, which is too slow for tuning but fine for a
