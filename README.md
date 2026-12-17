@@ -124,20 +124,52 @@ Cardinal, `module load python/3.12`).
 The commands in step 5 submit jobs with `sbatch`. This is the same whether you
 log in with `ssh` or use a terminal in a web portal such as OSC OnDemand. Many
 clusters, including OSC, need each job to say which project its hours are
-charged to. Save your project code once so that every job uses it:
+charged to, and otherwise stop with `Must specify account for job`. Save your
+project code once so that every job uses it.
+
+If you are not sure of your project code, this lists the ones your account can
+use (on OSC they look like `PAS1234`):
 
 ```bash
-echo 'export SBATCH_ACCOUNT=<your project code>' >> ~/.bashrc    # on OSC this looks like PAS1234
+sacctmgr -n show assoc user=$USER format=account
+```
+
+How you save it depends on your shell. To check which one you have, run:
+
+```bash
+echo $SHELL
+```
+
+If it ends in `bash`:
+
+```bash
+echo 'export SBATCH_ACCOUNT=PAS1234' >> ~/.bashrc     # use your own project code
 source ~/.bashrc
+```
+
+If it ends in `tcsh` or `csh` (here `export` gives `Command not found`):
+
+```bash
+echo 'setenv SBATCH_ACCOUNT PAS1234' >> ~/.cshrc     # use your own project code
+source ~/.cshrc
 ```
 
 If your cluster loads Python as a module, also save the module name, so that
 each job loads it too. Use the full name with the version, as listed by
-`module avail python` (on OSC Cardinal this is `python/3.12`):
+`module avail python` (on OSC Cardinal this is `python/3.12`).
+
+For `bash`:
 
 ```bash
 echo 'export SSOPT_MODULES="python/3.12"' >> ~/.bashrc
 source ~/.bashrc
+```
+
+For `tcsh` or `csh`:
+
+```bash
+echo 'setenv SSOPT_MODULES python/3.12' >> ~/.cshrc
+source ~/.cshrc
 ```
 
 ### Step 5: run one ion
