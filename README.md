@@ -47,7 +47,33 @@ cd ssopt
 
 ### Step 2: put `structx` in the same folder
 
-`structx` is the SUPERSTRUCTURE program itself. It is not included here, but
+`structx` is the SUPERSTRUCTURE program itself.
+
+**If you already have `structx` (or `struct.f`) somewhere on the cluster**, you
+do not need to download or compile anything. Find it with:
+
+```bash
+find ~ -name "structx*" -type f 2>/dev/null
+find ~ -name "struct*.f" -type f 2>/dev/null
+```
+
+This prints the full path of every copy, for example
+`/home/yourname/old_runs/structx`. Copy the one you want into the `ssopt`
+folder (change the path to the one `find` printed), make sure it can run, and
+check that it is there:
+
+```bash
+cp /home/yourname/old_runs/structx .
+cp /home/yourname/old_runs/struct.f .      # optional, only if you want to recompile later
+chmod +x structx
+ls -l structx
+```
+
+The last line should show `structx` with an `x` in the permissions (for example
+`-rwxr-xr-x`). If `find` printed only `struct.f`, copy that and compile it as
+below. You can then skip to Step 3.
+
+**If you do not have it yet**, it is not included here, but
 the Fortran source `struct.f` can be downloaded from the programs section of
 [Prof. Sultana Nahar's teaching page](https://www.astronomy.ohio-state.edu/nahar.1/teaching.html#program),
 which also has her notes on running the code. Compile it with:
